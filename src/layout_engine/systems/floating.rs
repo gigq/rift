@@ -32,11 +32,15 @@ pub struct FloatingLayoutSystem {
     insertion: WindowInsertionPoint,
     geometry: HashMap<WindowId, FloatingGeometry>,
     spread_on_initialization: bool,
+    /// Suspended tiling adopts windows exactly where they are.
+    keep_frames: bool,
 }
 
 #[serde_with::serde_as]
 #[derive(Deserialize)]
 struct StoredFloating {
+    #[serde(default)]
+    keep_frames: bool,
     #[serde(rename = "inner")]
     groups: GroupLayouts,
     #[serde(default)]
@@ -64,6 +68,7 @@ impl From<StoredFloating> for FloatingLayoutSystem {
             groups: stored.groups,
             geometry,
             spread_on_initialization: stored.spread_on_initialization,
+            keep_frames: stored.keep_frames,
             insertion: WindowInsertionPoint::default(),
         }
     }
@@ -80,7 +85,15 @@ impl FloatingLayoutSystem {
             insertion: point,
             geometry: HashMap::default(),
             spread_on_initialization: false,
+            keep_frames: false,
         }
+    }
+
+    pub(crate) fn set_keep_frames(&mut self, keep: bool) { self.keep_frames = keep; }
+
+    /// Give a window without geometry the frame it last had under tiling.
+    pub(crate) fn seed_frame(&mut self, window: WindowId, frame: CGRect) {
+        self.geometry.entry(window).or_default().frame.get_or_insert(frame);
     }
 
     pub fn set_window_insertion_point(&mut self, point: WindowInsertionPoint) {
@@ -303,6 +316,11 @@ impl FloatingLayoutSystem {
         index: usize,
         count: usize,
     ) -> CGRect {
+        if self.keep_frames
+            && let Some(live) = live
+        {
+            return live;
+        }
         let default = Self::default_frame(screen, limits);
         let mut frame = live.unwrap_or(default);
         let size = CGSize::new(

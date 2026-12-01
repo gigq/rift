@@ -672,6 +672,60 @@ impl LayoutEngine {
         true
     }
 
+    /// Tiling is off for a space when its active workspace is suspended.
+    pub(crate) fn tiling_suspended(&self, space: SpaceId) -> bool {
+        self.workspaces
+            .active_workspace(space)
+            .is_some_and(|id| self.workspaces[id].tiling_suspended())
+    }
+
+    /// Switch tiling off or back on for every workspace on `space`.
+    ///
+    /// Unlike deactivating the space, its workspaces stay managed and therefore
+    /// switchable. `frames` holds where tiling had placed the windows of
+    /// workspaces that are not on screen, so they return there when shown.
+    pub(crate) fn set_tiling_suspended(
+        &mut self,
+        window_store: &WindowStore,
+        space: SpaceId,
+        suspended: bool,
+        frames: &HashMap<VirtualWorkspaceId, Vec<(WindowId, CGRect)>>,
+    ) {
+        let ids: Vec<_> = self.workspaces.workspaces_on(space).collect();
+        for id in ids {
+            let resume = self.workspaces[id].suspended_layout_mode;
+            match (suspended, resume) {
+                (true, None) => {
+                    let previous = self.workspaces[id].layout_mode();
+                    self.switch_workspace_layout_mode(
+                        window_store,
+                        space,
+                        id,
+                        LayoutMode::Floating,
+                    );
+                    let workspace = &mut self.workspaces[id];
+                    workspace.mark_tiling_suspended(previous);
+                    if let LayoutSystemKind::Floating(system) = &mut workspace.layout_system {
+                        for &(window, frame) in frames.get(&id).into_iter().flatten() {
+                            system.seed_frame(window, frame);
+                        }
+                    }
+                }
+                (false, Some(LayoutMode::Floating)) => {
+                    let workspace = &mut self.workspaces[id];
+                    workspace.suspended_layout_mode = None;
+                    if let LayoutSystemKind::Floating(system) = &mut workspace.layout_system {
+                        system.set_keep_frames(false);
+                    }
+                }
+                (false, Some(mode)) => {
+                    self.switch_workspace_layout_mode(window_store, space, id, mode);
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn response_for_raised_windows(raise_windows: Vec<WindowId>) -> EventResponse {
         if raise_windows.is_empty() {
             EventResponse::default()
@@ -812,10 +866,15 @@ impl LayoutEngine {
                 continue;
             };
             let desired = self.workspaces.resolve_layout_mode_for_workspace(index, &workspace.name);
-            if !mode_changed
-                && workspace.layout_mode() != desired
-                && previous_modes.get(&id).is_some_and(|previous| *previous != desired)
-            {
+            let reconfigured =
+                previous_modes.get(&id).is_some_and(|previous| *previous != desired);
+            if mode_changed || !reconfigured {
+                continue;
+            }
+            if workspace.tiling_suspended() {
+                // Stay suspended; the new configuration applies when tiling returns.
+                self.workspaces[id].suspended_layout_mode = Some(desired);
+            } else if workspace.layout_mode() != desired {
                 self.switch_workspace_layout_mode(window_store, space, id, desired);
             }
         }

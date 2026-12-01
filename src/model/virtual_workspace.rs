@@ -216,6 +216,10 @@ pub struct VirtualWorkspace {
     pub layout_system: LayoutSystemKind,
     #[serde(default)]
     pub layout_mode: LayoutMode,
+    /// Set while tiling is switched off: the mode to return to. The workspace
+    /// stays managed, so it can still be switched to, but windows keep their frames.
+    #[serde(default)]
+    pub(crate) suspended_layout_mode: Option<LayoutMode>,
     #[serde(default)]
     pub(crate) layout_state: WorkspaceLayoutState,
 }
@@ -237,9 +241,32 @@ impl VirtualWorkspace {
             last_focused: None,
             layout_system,
             layout_mode: mode,
+            suspended_layout_mode: None,
             layout_state: WorkspaceLayoutState::default(),
         }
     }
+
+    /// A workspace created while tiling is off floats until tiling returns as `resume`.
+    fn new_suspended(
+        name: String,
+        space: SpaceId,
+        resume: LayoutMode,
+        settings: &LayoutSettings,
+    ) -> Self {
+        let mut workspace = Self::new(name, space, LayoutMode::Floating, settings);
+        workspace.mark_tiling_suspended(resume);
+        workspace
+    }
+
+    /// Record that this (already floating) workspace is standing in for `resume`.
+    pub(crate) fn mark_tiling_suspended(&mut self, resume: LayoutMode) {
+        self.suspended_layout_mode = Some(resume);
+        if let LayoutSystemKind::Floating(system) = &mut self.layout_system {
+            system.set_keep_frames(true);
+        }
+    }
+
+    pub(crate) fn tiling_suspended(&self) -> bool { self.suspended_layout_mode.is_some() }
 
     pub(crate) fn active_layout(&self) -> Option<LayoutId> { self.layout_state.active() }
 
@@ -253,6 +280,8 @@ impl VirtualWorkspace {
         settings: &LayoutSettings,
     ) -> LayoutId {
         self.layout_mode = mode;
+        // Choosing a layout explicitly ends any suspension; suspending re-marks afterwards.
+        self.suspended_layout_mode = None;
         self.layout_system = Self::create_layout_system(mode, settings);
         let layout = self.layout_system.create_layout();
         self.layout_state.replace(layout);
@@ -403,6 +432,9 @@ pub struct WorkspaceStore {
     single_display: bool,
     #[serde(deserialize_with = "deserialize_activations")]
     pub active_workspace_per_space: HashMap<SpaceId, SpaceActivation>,
+    /// `default_disable`: workspaces on a new space begin with tiling suspended.
+    #[serde(skip)]
+    pub(crate) start_suspended: bool,
     #[serde(skip)]
     pub(crate) settings: VirtualWorkspaceSettings,
     #[serde(skip)]
@@ -780,6 +812,7 @@ impl WorkspaceStore {
             order: Vec::new(),
             single_display: false,
             active_workspace_per_space: HashMap::default(),
+            start_suspended: false,
             settings: config.clone(),
             layout_settings: layout_settings.clone(),
         }
@@ -930,7 +963,17 @@ impl WorkspaceStore {
         let size = self
             .workspaces_on(space)
             .find_map(|id| self.workspaces[id].layout_state.active_size());
-        let mut workspace = VirtualWorkspace::new(name, space, mode, &self.layout_settings);
+        // Follow the space's existing workspaces; a new space follows the startup setting.
+        let suspended = if self.workspaces_on(space).next().is_some() {
+            self.workspaces_on(space).any(|id| self.workspaces[id].tiling_suspended())
+        } else {
+            self.start_suspended
+        };
+        let mut workspace = if suspended {
+            VirtualWorkspace::new_suspended(name, space, mode, &self.layout_settings)
+        } else {
+            VirtualWorkspace::new(name, space, mode, &self.layout_settings)
+        };
         workspace.preferred_display = self
             .workspaces
             .values()

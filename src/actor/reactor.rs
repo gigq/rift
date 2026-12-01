@@ -467,12 +467,14 @@ impl Reactor {
 
     pub fn new(
         config: Config,
-        layout_engine: LayoutEngine,
+        mut layout_engine: LayoutEngine,
         mut record: Record,
         broadcast_tx: BroadcastSender,
         window_notify: Option<(crate::actor::window_notify::Sender, WindowTxStore)>,
         one_space: bool,
     ) -> Reactor {
+        layout_engine.workspaces_mut().start_suspended =
+            config.settings.starts_with_tiling_suspended();
         // FIXME: Remove apps that are no longer running from restored state.
         record.start(&config, &layout_engine);
         let (window_notify_tx, window_tx_store) = match window_notify {
@@ -691,7 +693,10 @@ impl Reactor {
 
     fn activation_cfg(&self) -> SpaceActivationConfig {
         SpaceActivationConfig {
-            default_disable: self.config.settings.default_disable,
+            // When workspaces are kept, `default_disable` starts them with tiling
+            // suspended instead of leaving their spaces unmanaged.
+            default_disable: self.config.settings.default_disable
+                && !self.config.settings.keep_workspaces_when_disabled,
             one_space: self.one_space,
         }
     }

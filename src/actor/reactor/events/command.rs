@@ -265,6 +265,8 @@ impl Reactor {
         let rules_changed =
             self.config.virtual_workspaces.app_rules != new_config.virtual_workspaces.app_rules;
         self.config = new_config;
+        self.layout_manager.layout_engine.workspaces_mut().start_suspended =
+            self.config.settings.starts_with_tiling_suspended();
         self.layout_manager
             .layout_engine
             .set_layout_settings(&self.config.settings.layout);
@@ -295,12 +297,60 @@ impl Reactor {
         let Some(space) = self.active_display_space() else {
             return;
         };
+        if self.is_space_active(space)
+            && (self.config.settings.keep_workspaces_when_disabled
+                || self.layout_manager.layout_engine.tiling_suspended(space))
+        {
+            self.toggle_tiling(changes, space);
+            return;
+        }
         let display_uuid = self.display_uuid_for_space(space);
         self.space_activation_policy.toggle_space_activated(
             self.activation_cfg(),
             ToggleSpaceContext { space, display_uuid },
         );
         self.recompute_and_set_active_spaces_from_current_screens(changes);
+        changes.arrange(Some(space), Presentation::Animated);
+        changes.refresh_menu = true;
+    }
+
+    /// Turn tiling off or on for a managed space without releasing it, so its
+    /// workspaces stay switchable while windows are left where they are.
+    fn toggle_tiling(&mut self, changes: &mut Changes, space: SpaceId) {
+        let engine = &self.layout_manager.layout_engine;
+        let suspend = !engine.tiling_suspended(space);
+        let mut frames = HashMap::default();
+        if suspend && let Some(screen) = self.space_state.screen_by_space(space) {
+            // Windows of workspaces that are not on screen are parked; record
+            // where tiling had them so they return there when shown.
+            let gaps = self
+                .config
+                .settings
+                .layout
+                .gaps
+                .effective_for_display(screen.display_uuid_opt());
+            let active = engine.workspaces().active_workspace(space);
+            let parked = engine.workspaces().workspaces_on(space).filter(|id| Some(*id) != active);
+            for id in parked {
+                frames.insert(
+                    id,
+                    engine.calculate_layout_for_workspace(
+                        &self.state.windows,
+                        space,
+                        id,
+                        screen.frame,
+                        &gaps,
+                        self.config.settings.ui.stack_line.reserve(),
+                    ),
+                );
+            }
+        }
+        self.layout_manager.layout_engine.set_tiling_suspended(
+            &self.state.windows,
+            space,
+            suspend,
+            &frames,
+        );
         changes.arrange(Some(space), Presentation::Animated);
         changes.refresh_menu = true;
     }

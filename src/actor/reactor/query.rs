@@ -299,8 +299,11 @@ impl Reactor {
 
         let active_space =
             self.resolve_menu_bar_space_with_preferred(self.space_state.menu_bar_space);
-        let active_space_is_activated =
-            active_space.is_some_and(|space| self.is_space_active(space));
+        // The menu's tiling checkmark is off while tiling is suspended.
+        let active_space_is_activated = active_space.is_some_and(|space| {
+            self.is_space_active(space)
+                && !self.layout_manager.layout_engine.tiling_suspended(space)
+        });
         // Order by physical arrangement, independent of the command/focused display.
         let mut screens: Vec<_> = self
             .space_state

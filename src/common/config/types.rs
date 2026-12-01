@@ -652,6 +652,15 @@ pub struct Settings {
         aliases = "floating startup automatic tiling"
     )]
     pub default_disable: bool,
+    /// Keep virtual workspaces working while tiling is disabled. Windows stay
+    /// where they are instead of the space being left unmanaged.
+    #[serde(default)]
+    #[setting(
+        label = "Keep workspaces when tiling is disabled",
+        group = "general",
+        aliases = "floating workspace switching tiling off suspend"
+    )]
+    pub keep_workspaces_when_disabled: bool,
     #[serde(default = "yes")]
     /// Move the pointer into the window when focus changes.
     #[setting(
@@ -1754,6 +1763,11 @@ impl Default for MasterStackSettings {
 }
 
 impl Settings {
+    /// New spaces begin with tiling off but their workspaces still managed.
+    pub fn starts_with_tiling_suspended(&self) -> bool {
+        self.default_disable && self.keep_workspaces_when_disabled
+    }
+
     pub fn validate(&self) -> Vec<String> {
         let mut issues = Vec::new();
 

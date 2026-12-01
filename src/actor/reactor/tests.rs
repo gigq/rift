@@ -817,6 +817,105 @@ fn forwarded_space_snapshot_respects_default_disable_policy() {
     );
 }
 
+fn toggle_space_activated(apps: &mut Apps, reactor: &mut Reactor) {
+    reactor.handle_event(Event::Command(Command::Reactor(
+        ReactorCommand::ToggleSpaceActivated,
+    )));
+    apps.simulate_until_quiet(reactor);
+}
+
+fn app_frames(apps: &Apps, count: u32) -> Vec<CGRect> {
+    (1..=count).map(|idx| apps.windows[&WindowId::new(1, idx)].frame).collect()
+}
+
+#[test]
+fn disabling_tiling_can_keep_workspaces_switchable_and_windows_in_place() {
+    let (mut apps, mut reactor) = test_context();
+    reactor.config.settings.keep_workspaces_when_disabled = true;
+    let screen = CGRect::new(CGPoint::ZERO, CGSize::new(1000., 1000.));
+    let space = SpaceId::new(1);
+    reactor.handle_event(space_state_event(vec![screen], vec![Some(space)]));
+    make_active_app(
+        &mut apps,
+        &mut reactor,
+        1,
+        make_windows(2),
+        Some(WindowId::new(1, 1)),
+    );
+    let tiled = app_frames(&apps, 2);
+    let active = |reactor: &Reactor| {
+        reactor.layout_manager.layout_engine.workspaces().active_workspace(space)
+    };
+    let first = active(&reactor);
+
+    toggle_space_activated(&mut apps, &mut reactor);
+    assert!(reactor.is_space_active(space), "the space must stay managed");
+    assert!(reactor.layout_manager.layout_engine.tiling_suspended(space));
+    assert_eq!(
+        app_frames(&apps, 2),
+        tiled,
+        "turning tiling off must not move or resize windows"
+    );
+
+    reactor.handle_test_layout_command(LayoutCommand::SwitchToWorkspace(1));
+    apps.simulate_until_quiet(&mut reactor);
+    assert_ne!(active(&reactor), first, "workspace switching must keep working");
+    assert!(
+        app_frames(&apps, 2).iter().zip(&tiled).all(|(now, was)| now.origin != was.origin),
+        "windows of the workspace left behind are parked"
+    );
+
+    reactor.handle_test_layout_command(LayoutCommand::SwitchToWorkspace(0));
+    apps.simulate_until_quiet(&mut reactor);
+    assert_eq!(active(&reactor), first);
+    assert_eq!(app_frames(&apps, 2), tiled, "windows return exactly where they were");
+
+    // A window moved by hand while tiling is off stays where it was put.
+    let moved = CGRect::new(CGPoint::new(120., 80.), CGSize::new(900., 900.));
+    let window = WindowId::new(1, 1);
+    reactor.handle_event(Event::WindowFrameChanged(
+        window,
+        moved,
+        None,
+        Requested(false),
+        None,
+    ));
+    apps.simulate_until_quiet(&mut reactor);
+    reactor.handle_test_layout_command(LayoutCommand::SwitchToWorkspace(1));
+    apps.simulate_until_quiet(&mut reactor);
+    reactor.handle_test_layout_command(LayoutCommand::SwitchToWorkspace(0));
+    apps.simulate_until_quiet(&mut reactor);
+    assert_eq!(apps.windows[&window].frame, moved);
+
+    toggle_space_activated(&mut apps, &mut reactor);
+    assert!(reactor.is_space_active(space));
+    assert!(!reactor.layout_manager.layout_engine.tiling_suspended(space));
+    assert_eq!(app_frames(&apps, 2), tiled, "turning tiling back on re-tiles");
+}
+
+#[test]
+fn default_disable_with_kept_workspaces_starts_with_tiling_suspended() {
+    let (mut apps, mut reactor) = test_context();
+    let mut config = reactor.config.clone();
+    config.settings.default_disable = true;
+    config.settings.keep_workspaces_when_disabled = true;
+    reactor.handle_event(Event::ConfigUpdated(config));
+    let screen = CGRect::new(CGPoint::ZERO, CGSize::new(1000., 1000.));
+    let space = SpaceId::new(1);
+    reactor.handle_event(space_state_event(vec![screen], vec![Some(space)]));
+    let windows = make_windows(2);
+    let opened: Vec<_> = windows.iter().map(|window| window.frame).collect();
+    make_active_app(&mut apps, &mut reactor, 1, windows, Some(WindowId::new(1, 1)));
+
+    assert!(reactor.is_space_active(space));
+    assert!(reactor.layout_manager.layout_engine.tiling_suspended(space));
+    assert_eq!(app_frames(&apps, 2), opened, "new windows are left where they open");
+
+    toggle_space_activated(&mut apps, &mut reactor);
+    assert!(!reactor.layout_manager.layout_engine.tiling_suspended(space));
+    assert_ne!(app_frames(&apps, 2), opened, "turning tiling on tiles them");
+}
+
 #[test]
 fn forwarded_space_snapshot_respects_one_space_policy() {
     let mut reactor = test_reactor();

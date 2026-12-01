@@ -18,6 +18,12 @@ animation_easing = "ease_in_out"
 # - If false, spaces are managed by default and you can disable specific ones.
 # Default is true; uncomment to change.
 #default_disable = false
+# Keep virtual workspaces working while tiling is disabled.
+# - If true, toggle_space_activated only switches tiling off and on: the space
+#   stays managed, workspace switching keeps working, and windows are left
+#   where they are. With default_disable, Rift then starts with tiling off.
+# - If false (default), a disabled space is not managed at all.
+#keep_workspaces_when_disabled = true
 
 # Mouse/Focus behavior
 # - focus_follows_mouse: moving the mouse into a window focuses it
